@@ -1,0 +1,398 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>IP 查詢</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-50 text-slate-900">
+  <div class="max-w-6xl mx-auto px-4 py-6">
+    <header class="mb-6">
+      <h1 class="text-2xl font-bold">IP 查詢</h1>
+      <p class="text-slate-600 text-sm mt-1">後端：<code>POST /api/police/lookup</code>（JSON）</p>
+    </header>
+
+    <!-- 查詢表單 -->
+    <section class="bg-white rounded-2xl shadow p-5 mb-6">
+      <div class="grid md:grid-cols-5 gap-4">
+        <div>
+          <label class="block mb-1 text-slate-500">IP（公網或私網）</label>
+          <input id="ip" class="w-full rounded-xl border border-slate-300 px-3 py-2" placeholder="116.241.x.x 或 10.x.x.x" />
+        </div>
+        <div>
+          <label class="block mb-1 text-slate-500">日期</label>
+          <input id="date" type="date" class="w-full rounded-xl border border-slate-300 px-3 py-2" />
+        </div>
+        <div>
+          <label class="block mb-1 text-slate-500">時間</label>
+          <input id="clock" type="time" step="1" class="w-full rounded-xl border border-slate-300 px-3 py-2" />
+        </div>
+        <div>
+          <label class="block mb-1 text-slate-500">Port（可選）</label>
+          <input id="port" type="number" class="w-full rounded-xl border border-slate-300 px-3 py-2" placeholder="例如 52531" />
+        </div>
+        <div class="flex items-end gap-2">
+          <button id="btnQuery" class="rounded-xl bg-slate-900 text-white px-4 py-2 w-full">查詢</button>
+        </div>
+      </div>
+      <p id="msg" class="text-sm mt-3 text-slate-600"></p>
+    </section>
+
+    <!-- 查詢概況 -->
+    <section id="summaryBox" class="bg-white rounded-2xl shadow p-5 mb-6 hidden">
+      <div class="flex flex-wrap items-center gap-2 mb-3">
+        <span class="px-2 py-0.5 text-xs rounded-full bg-slate-800 text-white" id="pathChip">—</span>
+        <span class="px-2 py-0.5 text-xs rounded-full bg-slate-100 text-slate-700" id="countChip">0 筆</span>
+        <!-- 新增：CY/SH ISC 批次摘要徽章 -->
+        <span class="px-2 py-0.5 text-xs rounded-full bg-sky-50 text-sky-700 border border-sky-200 hidden" id="iscPerfChip"></span>
+      </div>
+      <div id="noteBox" class="text-sm"></div>
+    </section>
+
+    <!-- CGNAT -->
+    <section id="cgnatBox" class="bg-white rounded-2xl shadow p-5 mb-6 hidden">
+      <div class="flex items-center justify-between mb-3">
+        <h2 class="text-lg font-semibold">CGNAT</h2>
+        <div id="portHint" class="text-xs text-amber-700 bg-amber-50 px-2 py-1 rounded hidden">
+          偵測到多段 Port 映射，為更精準請輸入 port
+        </div>
+      </div>
+      <div id="cgnatList" class="grid sm:grid-cols-2 lg:grid-cols-3 gap-3"></div>
+    </section>
+
+    <!-- BCC / ISC 結果 -->
+    <section class="bg-white rounded-2xl shadow p-5">
+      <div class="flex items-center justify-between mb-3">
+        <h2 class="text-xl font-semibold">BCC / ISC 查詢結果</h2>
+      </div>
+      <div id="hitsEmpty" class="text-slate-500 text-sm">尚無資料</div>
+      <div id="hitsList" class="space-y-4 hidden"></div>
+    </section>
+
+    <!-- 診斷資訊 -->
+    <section id="diagBox" class="bg-white rounded-2xl shadow p-5 mt-6 hidden">
+      <details>
+        <summary class="cursor-pointer text-sm text-slate-700">顯示診斷（timings）</summary>
+        <div id="diagContent" class="mt-3 text-xs font-mono whitespace-pre-wrap text-slate-700"></div>
+      </details>
+    </section>
+  </div>
+
+  <!-- 卡片模板 -->
+  <template id="tplHit">
+    <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+      <div class="flex items-center justify-between mb-3">
+        <div class="flex items-center gap-2">
+          <span class="px-2 py-0.5 rounded-full text-xs bg-slate-800 text-white" data-attr="region"></span>
+          <!-- 來源徽章：ISC / BCC -->
+          <span class="px-2 py-0.5 rounded-full text-xs bg-slate-200 text-slate-700" data-attr="source"></span>
+        </div>
+        <span class="text-xs text-slate-500" data-attr="db"></span>
+      </div>
+      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 text-sm">
+        <div>
+          <div class="text-slate-500" data-attr="ip_label">私網 IP</div>
+          <div class="font-mono text-slate-800 break-all" data-attr="private_ip_display"></div>
+        </div>
+        <div>
+          <div class="text-slate-500">CPE MAC</div>
+          <div class="font-mono text-slate-800 break-all" data-attr="mac"></div>
+        </div>
+        <div>
+          <div class="text-slate-500">CM MAC（remote_id）</div>
+          <div class="font-mono text-slate-800 break-all" data-attr="remote_id"></div>
+        </div>
+        <div>
+          <div class="text-slate-500">circuit_id</div>
+          <div class="font-mono text-slate-800 break-all" data-attr="circuit_id"></div>
+        </div>
+        <div>
+          <div class="text-slate-500">start_time</div>
+          <div class="font-mono text-slate-800" data-attr="start_time"></div>
+        </div>
+        <div>
+          <div class="text-slate-500">end_time</div>
+          <div class="font-mono text-slate-800" data-attr="end_time"></div>
+        </div>
+      </div>
+    </div>
+  </template>
+
+
+  <script>
+    const $ = (sel, root=document) => root.querySelector(sel);
+    const ENDPOINT = '/api/police';
+
+    function setLoading(on){
+      const btn = $('#btnQuery');
+      btn.disabled = on;
+      btn.textContent = on ? '查詢中…' : '查詢';
+    }
+    function two(n){ return n.toString().padStart(2,'0'); }
+    function nowDefault() {
+      const d = new Date();
+      return {date: `${d.getFullYear()}-${two(d.getMonth()+1)}-${two(d.getDate())}`,
+              time: `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`};
+    }
+    function buildTimestamp(dateStr, timeStr){
+      if(!dateStr || !timeStr) return null;
+      const parts = timeStr.split(':');
+      return `${dateStr} ${parts.length===2?timeStr+':00':timeStr}`;
+    }
+    function regionFromDb(db){
+      if(!db) return '';
+      const p = db.split(':')[1] || db;
+      return (p||'').toUpperCase();
+    }
+
+    // ===== 時間解析 =====
+    function fmtTwo(n){ return n.toString().padStart(2,'0'); }
+    function parseAsLocalDate(v){
+      if (v == null || v === '') return null;
+      if (typeof v === 'number') {
+        if (v > 1e12) return new Date(v);
+        if (v > 1e9)  return new Date(v * 1000);
+      }
+      if (typeof v === 'string') {
+        const s = v.trim();
+        if (/^\d{13}$/.test(s)) return new Date(Number(s));
+        if (/^\d{10}$/.test(s)) return new Date(Number(s) * 1000);
+        const m = s.match(/^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})$/);
+        if (m) {
+          const [,Y,Mo,D,H,Mi,S] = m.map(Number);
+          return new Date(Y, Mo-1, D, H, Mi, S); // 本地時間
+        }
+        const d = new Date(s);
+        if (!isNaN(d.getTime())) return d;
+      }
+      return null;
+    }
+    function fmtTimeSmart(v){
+      const d = parseAsLocalDate(v);
+      if (!d) return (v ?? '');
+      return `${d.getFullYear()}-${fmtTwo(d.getMonth()+1)}-${fmtTwo(d.getDate())} `
+           + `${fmtTwo(d.getHours())}:${fmtTwo(d.getMinutes())}:${fmtTwo(d.getSeconds())}`;
+    }
+
+    // ===== 來源/摘要工具 =====
+    function sourceFrom(row){
+      if (row && row.source) return String(row.source).toUpperCase();   // 後端給 'ISC'|'BCC'
+      if (row && row.db && row.db.includes(':')) return row.db.split(':')[0].toUpperCase();
+      return '';
+    }
+    function summarizeIscMulti(timings){
+      const blocks = Array.isArray(timings?.isc_multi) ? timings.isc_multi : [];
+      if (!blocks.length) return '';
+      const map = {};
+      blocks.forEach(b => {
+        const reg = String(b.preferred_region || '?').toUpperCase();
+        const ms  = (typeof b.total_ms === 'number') ? `${b.total_ms}ms` : '—';
+        const cnt = (typeof b.count === 'number')
+          ? b.count
+          : (Array.isArray(b.per_db) ? b.per_db.reduce((s,p)=>s+(p.count||0),0) : '—');
+        map[reg] = `${reg}:${ms}/${cnt}`;
+      });
+      const order = ['SH','CY'];
+      const parts = [];
+      order.forEach(r => { if (map[r]) parts.push(map[r]); });
+      Object.keys(map).forEach(r => { if (!order.includes(r)) parts.push(map[r]); });
+      return parts.join(' · ');
+    }
+
+    // ===== Summary / CGNAT / 結果 / 診斷 =====
+    function setSummary({path,total,note,perf}){
+      $('#summaryBox').classList.remove('hidden');
+      $('#pathChip').textContent = path || '—';
+      $('#countChip').textContent = `${total ?? 0} 筆`;
+      $('#noteBox').innerHTML = note
+        ? `<div class="px-3 py-2 rounded bg-amber-50 text-amber-800">${note}</div>`
+        : '';
+      const perfEl = $('#iscPerfChip');
+      if (perf) {
+        perfEl.textContent = perf;
+        perfEl.classList.remove('hidden');
+      } else {
+        perfEl.textContent = '';
+        perfEl.classList.add('hidden');
+      }
+    }
+
+    function renderCgnat(list, port){
+      const box=$('#cgnatBox'),wrap=$('#cgnatList'),hint=$('#portHint');
+      if(!Array.isArray(list)||!list.length){box.classList.add('hidden');wrap.innerHTML='';hint.classList.add('hidden');return;}
+      box.classList.remove('hidden');wrap.innerHTML='';
+      hint.classList.toggle('hidden',!(port==null&&list.length>1));
+      list.forEach(item=>{
+        const el=document.createElement('div');
+        el.className='border rounded-xl p-3 text-sm border-slate-200';
+        el.innerHTML=`
+          <div class="flex justify-between">
+            <div class="font-mono text-slate-800">${item.private_addr}</div>
+            <div class="text-xs text-slate-500">${item.tbl}</div>
+          </div>
+          <div class="mt-1 text-xs text-slate-600">NAT：<span class="font-mono">${item.nat_addr}</span></div>
+          <div class="mt-1 text-xs text-slate-600">範圍：<span class="font-mono">${item.s_port}</span> ~ <span class="font-mono">${item.e_port}</span></div>
+          <div class="mt-1 text-xs text-slate-600">主機：<span class="font-mono">${Array.isArray(item.hosts)? item.hosts.join(', ') : (item.host || '')}</span></div>
+        `;
+        wrap.appendChild(el);
+      });
+    }
+
+    function renderResults(data){
+      const list=$('#hitsList'),empty=$('#hitsEmpty');list.innerHTML='';
+      let rows=[];
+      if(Array.isArray(data.results)) rows=data.results;
+      else if(data.results&&typeof data.results==='object') rows=[...(data.results.bcc||[]),...(data.results.isc||[])];
+
+      if(!rows.length){empty.classList.remove('hidden');list.classList.add('hidden');return;}
+      empty.classList.add('hidden');list.classList.remove('hidden');
+
+      const tpl=$('#tplHit'),seen=new Set();
+      rows.forEach(r=>{
+        const ip=r.ip||r.private_ip||r?.cgnat?.private_addr||'';
+        const st=r.startTime||r.start_time||'';
+        const et=r.endTime||r.end_time||'';
+        const key=`${r.db}|${ip}|${st}|${et}`;
+        if(seen.has(key))return; seen.add(key);
+
+        const node=tpl.content.cloneNode(true);
+
+        // 來源與區域
+        const src = sourceFrom(r); // 'ISC' 或 'BCC'
+        node.querySelector('[data-attr="region"]').textContent = regionFromDb(r.db);
+        node.querySelector('[data-attr="db"]').textContent      = r.db || '';
+        const srcEl = node.querySelector('[data-attr="source"]');
+        srcEl.textContent = src || '-';
+        srcEl.classList.remove('bg-sky-700','bg-emerald-700','bg-slate-200','text-white','text-slate-700');
+        if (src==='ISC'){ srcEl.classList.add('bg-sky-700','text-white'); }
+        else if (src==='BCC'){ srcEl.classList.add('bg-emerald-700','text-white'); }
+        else { srcEl.classList.add('bg-slate-200','text-slate-700'); }
+
+        // IP 標籤：BCC 顯示公網，其餘顯示私網
+        node.querySelector('[data-attr="ip_label"]').textContent = (src==='BCC' ? '公網 IP' : '私網 IP');
+        node.querySelector('[data-attr="private_ip_display"]').textContent = ip;
+
+        node.querySelector('[data-attr="mac"]').textContent        = r.mac ?? '';
+        node.querySelector('[data-attr="remote_id"]').textContent  = r.remote_id ?? '';
+        node.querySelector('[data-attr="circuit_id"]').textContent = r.circuit_id ?? '';
+
+        node.querySelector('[data-attr="start_time"]').textContent = fmtTimeSmart(st);
+        node.querySelector('[data-attr="end_time"]').textContent   = fmtTimeSmart(et);
+
+        list.appendChild(node);
+      });
+    }
+
+    // 診斷（含 isc_multi：CY/SH 直查）
+    const _fmt = (v) => fmtTimeSmart(v);
+    function renderDiag(data){
+      const box = $('#diagBox');
+      const el  = $('#diagContent');
+      const t = data?.timings || {};
+      if(!t || Object.keys(t).length === 0){
+        box.classList.add('hidden'); el.textContent = ''; return;
+      }
+      box.classList.remove('hidden');
+
+      const lines = [];
+      lines.push(`request_ms: ${t.request_ms ?? '-'}\n`);
+
+      if (t.cgnat){
+        lines.push(`[CGNAT] total_ms=${t.cgnat.total_ms ?? '-'} count=${t.cgnat.count ?? 0} with_port=${t.cgnat.with_port ? 'Y':'N'}`);
+        (t.cgnat.per_table || []).forEach(p=>{
+          lines.push(`  - table=${p.table}  elapsed=${p.elapsed_ms ?? '-'} ms  count=${p.count}`);
+        });
+        lines.push('');
+      }
+
+      if (Array.isArray(t.isc_calls)){
+        t.isc_calls.forEach((call, idx)=>{
+          const win = call.window || {};
+          const c = call.cgnat || {};
+          lines.push(`[ISC via CGNAT #${idx+1}] ip=${call.private_ip}  total_ms=${call.total_ms ?? '-'}  window=${_fmt(win.start)} ~ ${_fmt(win.end)} (t0=${_fmt(win.t0)})`);
+          if(c.nat_addr){
+            lines.push(`  via: ${c.nat_addr} -> ${c.private_addr} [${c.s_port}-${c.e_port}] (${c.table}${c.host?(' @ '+c.host):''})`);
+          }
+          (call.per_db || []).forEach(p=>{
+            lines.push(`    - ${p.db}  elapsed=${p.elapsed_ms ?? '-'} ms  count=${p.count}  err=${p.error ?? 'None'}`);
+          });
+          lines.push('');
+        });
+        if (t.isc_batch_ms != null) lines.push(`ISC batch elapsed: ${t.isc_batch_ms} ms\n`);
+      }
+
+      if (t.bcc){
+        lines.push(`[BCC] total_ms=${t.bcc.total_ms ?? '-'} count=${t.bcc.count ?? 0}`);
+        (t.bcc.per_db || []).forEach(p=>{
+          lines.push(`  - ${p.db}  elapsed=${p.elapsed_ms ?? '-'} ms  count=${p.count}  err=${p.error ?? 'None'}`);
+        });
+        lines.push('');
+      }
+
+      if (Array.isArray(t.isc_multi)){
+        t.isc_multi.forEach((blk, idx)=>{
+          const reg = (blk.preferred_region || '?').toUpperCase();
+          const win = blk.window || {};
+          lines.push(`[ISC ${reg}] total_ms=${blk.total_ms ?? '-'} count=${blk.count ?? 0}  window=${_fmt(win.start)} ~ ${_fmt(win.end)} (t0=${_fmt(win.t0)})`);
+          (blk.per_db || []).forEach(p=>{
+            lines.push(`  - ${p.db}  elapsed=${p.elapsed_ms ?? '-'} ms  count=${p.count}  err=${p.error ?? 'None'}`);
+          });
+          lines.push('');
+        });
+      }
+
+      el.textContent = lines.join('\n');
+    }
+
+    // ===== 查詢流程 =====
+    async function query(){
+      const ip=$('#ip').value.trim(),date=$('#date').value,clock=$('#clock').value,ts=buildTimestamp(date,clock),portRaw=$('#port').value.trim();
+      if(!ip||!ts){$('#msg').textContent='請輸入 IP、日期與時間';return;}
+      let port=null;
+      if(portRaw!==''){
+        const p=Number(portRaw);
+        if(!Number.isInteger(p)||p<1||p>65535){$('#msg').textContent='port 必須是 1..65535';return;}
+        port=p;
+      }
+      const payload={public_ip:ip,time:ts}; if(port!=null) payload.port=port;
+
+      setLoading(true);
+      $('#msg').textContent=`查詢 IP：${ip}，時間：${ts}${port?`，port：${port}`:''}`;
+
+      try{
+        const res=await fetch(ENDPOINT,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+        if(!res.ok){const txt=await res.text().catch(()=> ''); throw new Error(`HTTP ${res.status}${txt?` - ${txt}`:''}`);}
+        const data=await res.json();
+
+        let total=0;
+        if(Array.isArray(data.results)) total=data.results.length;
+        else if(data.results && typeof data.results==='object') total=(data.results.bcc?.length||0)+(data.results.isc?.length||0);
+
+        const perf = summarizeIscMulti(data.timings);   // SH:xxxms/N · CY:yyyms/M
+        setSummary({path:data.path, total, note:data.note, perf});
+        renderCgnat(data.cgnat_candidates||[], port);
+        renderResults(data);
+        renderDiag(data);
+      }catch(e){
+        $('#summaryBox').classList.add('hidden');
+        $('#cgnatBox').classList.add('hidden');
+        $('#hitsList').classList.add('hidden');
+        $('#hitsEmpty').classList.remove('hidden');
+        $('#diagBox').classList.add('hidden');
+        $('#msg').textContent='查詢失敗：'+(e?.message||e);
+      }finally{
+        setLoading(false);
+      }
+    }
+
+    document.addEventListener('DOMContentLoaded',()=>{
+      const def=nowDefault(); $('#date').value=def.date; $('#clock').value=def.time;
+      $('#btnQuery').addEventListener('click',query);
+      ['ip','date','clock','port'].forEach(id=>{
+        document.getElementById(id).addEventListener('keydown',e=>{ if(e.key==='Enter') query(); });
+      });
+    });
+  </script>
+</body>
+</html>
